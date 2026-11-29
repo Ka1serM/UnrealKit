@@ -554,9 +554,10 @@ class SceneBuilder:
 
         shaded = mesh_object or obj
         material_keys = [text(record.Materials(index)) for index in range(record.MaterialsLength())]
+        slots = ()
         if kind == fb.ObjectKind.Instances:
             slots = self.instancer(obj, data, material_keys)
-        else:
+        elif kind != fb.ObjectKind.Empty:
             slots = shaded.material_slots
             own = list(shaded.data.get(MESH_MATERIALS, ()))
             for index, (slot, material_key) in enumerate(zip(slots, material_keys)):
