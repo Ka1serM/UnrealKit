@@ -71,6 +71,29 @@ size_t storedSize(const PixelFormat format, const size_t width, const size_t hei
     return 0;
 }
 
+bool isBlockCompressed(const PixelFormat format) {
+    switch (format) {
+    case PixelFormat::BC1:
+    case PixelFormat::BC3:
+    case PixelFormat::BC4:
+    case PixelFormat::BC5:
+    case PixelFormat::BC6H:
+    case PixelFormat::BC7:
+        return true;
+    case PixelFormat::B8G8R8A8:
+    case PixelFormat::R8G8B8A8:
+    case PixelFormat::G8:
+    case PixelFormat::FloatRGBA:
+        return false;
+    }
+    return false;
+}
+
+//! TextureFormatDXT before UE 5.1 records a block compressed mip smaller than one block with the size of one block.
+bool hasMipSize(const PixelFormat format, const int stored, const int size) {
+    return stored == size || (isBlockCompressed(format) && size < 4 && stored == 4);
+}
+
 }
 
 std::expected<TextureMips, Core::Error> findTextureMips(const Assets::Provider& provider, const std::string_view gamePath, const std::stop_token stop) {
@@ -98,7 +121,7 @@ std::expected<TextureMips, Core::Error> findTextureMips(const Assets::Provider& 
         const int level = index - first;
         const int width = std::max(result.width >> level, 1);
         const int height = std::max(result.height >> level, 1);
-        if (mip.SizeX != width || mip.SizeY != height)
+        if (!hasMipSize(result.format, mip.SizeX, width) || !hasMipSize(result.format, mip.SizeY, height))
             return Core::fail("texture.mip", std::format("Mip {} of '{}' is {}x{}, not {}x{}.", level, gamePath, mip.SizeX, mip.SizeY, width, height));
         const size_t expected = storedSize(result.format, static_cast<size_t>(width), static_cast<size_t>(height));
         if (mip.BulkData.GetPayloadSize() != expected)

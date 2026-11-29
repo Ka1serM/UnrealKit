@@ -141,8 +141,6 @@ std::expected<MaterialTranslation, Core::Error> ShaderMaterials::translate(const
     const auto debugView = std::ranges::find_if(compiled, [&](const ue5parse::conversion::MaterialShaderInfo& info) {
         return info.meshShaderMap == selected.meshShaderMap && map.PointerTable.GetShaderType(*info.shader) == debugViewType;
     });
-    if (debugView == compiled.end())
-        return unsupported(materialPath, std::format("has no {} shader", debugViewShader));
     std::string vertexName = selected.typeName;
     if (const std::size_t at = vertexName.find("PSF"); at != std::string::npos)
         vertexName.replace(at, 3, "VSF");
@@ -155,7 +153,10 @@ std::expected<MaterialTranslation, Core::Error> ShaderMaterials::translate(const
     if (stop.stop_requested())
         return Core::cancelled();
 
-    const std::array<const ue5parse::conversion::MaterialShaderInfo*, 3> selectedShaders{&selected, &*vertex, &*debugView};
+    //! A deferred game may cook no debug view shader; its base pass writes the GBuffer, which holds the surface attributes.
+    std::vector<const ue5parse::conversion::MaterialShaderInfo*> selectedShaders{&selected, &*vertex};
+    if (debugView != compiled.end())
+        selectedShaders.push_back(&*debugView);
     static constexpr std::array shaderStages{Materials::ShaderStage::Pixel, Materials::ShaderStage::Vertex, Materials::ShaderStage::Pixel};
     const auto exported = ue5parse::conversion::exportMaterialShaders(material, **maps, selectedShaders, library);
     if (!exported)
@@ -167,7 +168,12 @@ std::expected<MaterialTranslation, Core::Error> ShaderMaterials::translate(const
     shaderData.reserve(exported->shaders.size());
     for (std::size_t i = 0; i < exported->shaders.size(); ++i) {
         const ue5parse::conversion::MaterialShaderCode& code = exported->shaders[i];
-        shaderData.push_back({code.typeName, shaderStages[i], {reinterpret_cast<const uint8_t*>(code.code.data()), code.code.size()}, code.hash});
+        shaderData.push_back({code.typeName,
+                              shaderStages[i],
+                              {reinterpret_cast<const uint8_t*>(code.code.data()), code.code.size()},
+                              code.hash,
+                              code.uniformBufferNames,
+                              &code.loose});
     }
 
     const ue::FUniformExpressionSet& expressions = map.Content.MaterialCompilationOutput.UniformExpressionSet;
@@ -175,7 +181,7 @@ std::expected<MaterialTranslation, Core::Error> ShaderMaterials::translate(const
     parameters.reserve(exported->numericParameters.size());
     for (const ue5parse::conversion::MaterialNumericParameterValue& parameter : exported->numericParameters)
         parameters.push_back({parameter.name,
-                              parameter.type == ue::EMaterialParameterType::Vector,
+                              parameter.type == ue::EMaterialParameterType::Vector || parameter.type == ue::EMaterialParameterType::DoubleVector,
                               {parameter.value.R, parameter.value.G, parameter.value.B, parameter.value.A}});
 
     std::vector<Materials::PreshaderProgram> preshaders;
