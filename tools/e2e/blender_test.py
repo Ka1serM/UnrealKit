@@ -78,7 +78,7 @@ def main():
             code = subprocess.call(driver, stdout=driver_log, stderr=subprocess.STDOUT)
             print(f"The driver exited with {code} after {time.monotonic() - started:.1f} s.")
             if code == SKIPPED:
-                print("The driver has no game to read: set the game in the app's settings.")
+                print(f"The driver skipped the test. See {work / 'driver.log'}.")
                 return SKIPPED
             if code != 0:
                 fail(f"The driver failed. See {work / 'driver.log'}.")
