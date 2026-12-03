@@ -28,6 +28,7 @@ std::expected<ExportResult, Core::Error> sendMap(const Assets::Provider& provide
         queue.finish();
     });
     float shown = 0;
+    int places = 0;
     while (true) {
         auto actor = queue.pop(stop);
         if (!actor)
@@ -37,6 +38,7 @@ std::expected<ExportResult, Core::Error> sendMap(const Assets::Provider& provide
         const auto collection = sender.collection((*actor)->category, 0);
         if (!collection)
             return std::unexpected(collection.error());
+        places += static_cast<int>((*actor)->parts.size());
         if (auto sent = sender.send({.meshes = std::move((*actor)->parts), .images = {}, .collection = *collection}); !sent)
             return std::unexpected(sent.error());
         if (!progress || (*actor)->progress < shown + 0.005f)
@@ -49,7 +51,7 @@ std::expected<ExportResult, Core::Error> sendMap(const Assets::Provider& provide
         return std::unexpected(diagnostics.error());
     if (progress)
         progress(ExportStage::Sending, 1);
-    return ExportResult{.title = std::string(title), .diagnostics = std::move(*diagnostics)};
+    return ExportResult{.title = std::string(title), .diagnostics = std::move(*diagnostics), .places = places};
 }
 
 }

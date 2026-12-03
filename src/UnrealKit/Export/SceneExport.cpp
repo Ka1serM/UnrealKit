@@ -635,12 +635,13 @@ std::expected<ExportResult, Core::Error> sendScene(const Assets::Provider& provi
     if (job.animation)
         if (auto sent = sender.sendAnimation(*job.animation); !sent)
             return std::unexpected(sent.error());
+    const int places = static_cast<int>(job.meshes.size());
     if (auto sent = sender.send({.meshes = std::move(job.meshes), .images = std::move(job.images), .collection = 0}); !sent)
         return std::unexpected(sent.error());
     auto diagnostics = sender.complete(std::move(job.diagnostics));
     if (!diagnostics)
         return std::unexpected(diagnostics.error());
-    return ExportResult{.title = job.title, .diagnostics = std::move(*diagnostics)};
+    return ExportResult{.title = job.title, .diagnostics = std::move(*diagnostics), .places = places};
 }
 
 }
