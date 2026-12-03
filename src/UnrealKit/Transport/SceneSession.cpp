@@ -111,6 +111,11 @@ void SceneSession::read() {
         changed.notify_all();
     };
     while (socket.isOpen()) {
+        {
+            std::lock_guard lock(mutex);
+            if (state != State::Open)
+                return;
+        }
         std::string message;
         const std::expected<WebSocket::Received, Core::Error> received = socket.receive(message, readTimeout);
         if (!received)
@@ -124,6 +129,8 @@ void SceneSession::read() {
             return end(State::Failed, "sent a message that is not a scene stream record.", {});
         {
             std::lock_guard lock(mutex);
+            if (state != State::Open)
+                return;
             lastActivity = std::chrono::steady_clock::now();
         }
         if (const auto* report = envelope->record_as_Progress()) {
@@ -154,16 +161,27 @@ std::expected<void, Core::Error> SceneSession::send(const Scene::Frame frame) {
     return socket.send(bytesOf(frame));
 }
 
+void SceneSession::abandon(std::unique_lock<std::mutex>& lock) {
+    state = State::Failed;
+    lock.unlock();
+    if (reader.joinable())
+        reader.join();
+}
+
 std::expected<std::vector<Core::Diagnostic>, Core::Error> SceneSession::complete(const std::span<const Core::Diagnostic> diagnostics) {
     if (std::expected<void, Core::Error> sent = send(Scene::complete(diagnostics)); !sent)
         return std::unexpected(sent.error());
     std::unique_lock lock(mutex);
     lastActivity = std::chrono::steady_clock::now();
     while (state == State::Open) {
-        if (stop.stop_requested())
+        if (stop.stop_requested()) {
+            abandon(lock);
             return Core::cancelled();
-        if (std::chrono::steady_clock::now() - lastActivity > silenceLimit)
+        }
+        if (std::chrono::steady_clock::now() - lastActivity > silenceLimit) {
+            abandon(lock);
             return fail("stopped responding before it built every record.");
+        }
         changed.wait_for(lock, 250ms);
     }
     if (state == State::Failed)

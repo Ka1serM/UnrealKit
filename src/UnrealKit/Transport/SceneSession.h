@@ -39,6 +39,8 @@ private:
 
     std::expected<void, Core::Error> handshake();
     void read();
+    //! The reader calls the progress callback of the caller, so it must stop before complete returns.
+    void abandon(std::unique_lock<std::mutex>& lock);
     std::expected<void, Core::Error> check();
     std::unexpected<Core::Error> fail(std::string_view message) const;
     std::string failureText(const scene::stream::Failed& failed) const;
