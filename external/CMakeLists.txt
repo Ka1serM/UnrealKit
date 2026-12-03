@@ -33,7 +33,8 @@ if(NOT PLATFORM_WEB)
     target_compile_definitions(mbedcrypto PUBLIC MBEDTLS_THREADING_C MBEDTLS_THREADING_PTHREAD)
     add_library(httplib INTERFACE)
     target_include_directories(httplib SYSTEM INTERFACE cpp-httplib)
-    target_compile_definitions(httplib INTERFACE CPPHTTPLIB_MBEDTLS_SUPPORT CPPHTTPLIB_NO_EXCEPTIONS)
+    #! Only the httplib server ignores SIGPIPE. Without MSG_NOSIGNAL a client write after the peer closed kills the process.
+    target_compile_definitions(httplib INTERFACE CPPHTTPLIB_MBEDTLS_SUPPORT CPPHTTPLIB_NO_EXCEPTIONS "$<$<PLATFORM_ID:Linux>:CPPHTTPLIB_SEND_FLAGS=MSG_NOSIGNAL>")
     target_link_libraries(httplib INTERFACE mbedtls mbedx509 mbedcrypto "$<$<PLATFORM_ID:Windows>:ws2_32;crypt32>")
 endif()
 
