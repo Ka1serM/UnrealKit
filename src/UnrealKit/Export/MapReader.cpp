@@ -387,7 +387,7 @@ struct MapReader::State {
         return {};
     }
 
-    bool addComponent(USceneComponent& component, const int parent, const bool ancestorsVisible,
+    bool addComponent(USceneComponent& component, const int parent,
                       const std::unordered_map<const USceneComponent*, std::vector<USceneComponent*>>& children, std::vector<Node>& nodes,
                       const std::stop_token stop) {
         if (stop.stop_requested())
@@ -396,7 +396,7 @@ struct MapReader::State {
         std::string path = instance + pathOf(&component);
         if (!seenNodes.insert(lowercase(path)).second)
             return false;
-        const bool visible = ancestorsVisible && isVisible(component, rules.hiddenClasses);
+        const bool visible = isVisible(component, rules.hiddenClasses);
         Node node{.path = path, .name = toString(component.GetFName()), .parent = parent, .transform = placementOf(component, parent == -1)};
         if (visible) {
             node.mesh = meshPath(component);
@@ -414,7 +414,7 @@ struct MapReader::State {
         int kept = 0;
         if (const auto found = children.find(&component); found != children.end())
             for (USceneComponent* child : found->second)
-                if (addComponent(*child, static_cast<int>(index), visible, children, nodes, stop))
+                if (addComponent(*child, static_cast<int>(index), children, nodes, stop))
                     ++kept;
         if (!nodes[index].mesh.empty() || nodes[index].light != nullptr || kept > 1)
             return true;
@@ -482,7 +482,7 @@ std::expected<std::optional<MapActor>, Core::Error> MapReader::next(const std::s
         if (!usable || !map.seenNodes.insert(lowercase(map.instance + pathOf(actor))).second)
             continue;
         std::vector<Node> nodes;
-        map.addComponent(*root, -1, true, children, nodes, stop);
+        map.addComponent(*root, -1, children, nodes, stop);
         if (nodes.empty() || stop.stop_requested())
             continue;
         nodes[0].name = toString(actor->GetFName());
