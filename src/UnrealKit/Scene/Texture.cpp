@@ -14,6 +14,7 @@
 
 #include "Engine/Source/Runtime/Engine/Engine/Texture2D.h"
 #include "Engine/Source/Runtime/Engine/Engine/TextureCube.h"
+#include "GameTypes/WutheringWaves/OodleTextureStorageProviderFactory.h"
 #include "UnrealKit/Assets/Reading.h"
 #include "UnrealKit/Scene/Bc6hEncoder.h"
 
@@ -94,6 +95,17 @@ bool hasMipSize(const PixelFormat format, const int stored, const int size) {
     return stored == size || (isBlockCompressed(format) && size < 4 && stored == 4);
 }
 
+int firstOodleMip(const ue::UOodleTextureStorageProviderFactory& oodle) {
+    for (int index = 0; index < oodle.Mips.Num(); ++index)
+        if (oodle.Mips[index].BulkData.IsAvailable())
+            return index;
+    return -1;
+}
+
+std::size_t levelSize(const TextureMips& mips, const int level) {
+    return storedSize(mips.format, static_cast<std::size_t>(std::max(mips.width >> level, 1)), static_cast<std::size_t>(std::max(mips.height >> level, 1)));
+}
+
 }
 
 std::expected<TextureMips, Core::Error> findTextureMips(const Assets::Provider& provider, const std::string_view gamePath, const std::stop_token stop) {
@@ -104,14 +116,15 @@ std::expected<TextureMips, Core::Error> findTextureMips(const Assets::Provider& 
     const ue::FTexturePlatformData* data = (*source)->GetPlatformData();
     if (data != nullptr && data->bIsVirtual)
         return Core::fail("texture.virtual", std::format("'{}' is a virtual texture.", gamePath));
-    const int first = (*source)->GetFirstMipIndex();
+    const auto* oodle = ue::FindAssetUserData<ue::UOodleTextureStorageProviderFactory>((*source)->AssetUserData);
+    const int first = oodle != nullptr ? firstOodleMip(*oodle) : (*source)->GetFirstMipIndex();
     if (data == nullptr || first < 0)
         return Core::fail("texture.mip", std::format("'{}' has no mip with data.", gamePath));
     const std::expected<PixelFormat, Core::Error> format = formatOf(data->PixelFormat, gamePath);
     if (!format)
         return std::unexpected(format.error());
     const ue::FTexture2DMipMap& top = data->Mips[first];
-    TextureMips result{.format = *format, .srgb = (*source)->SRGB, .width = top.SizeX, .height = top.SizeY};
+    TextureMips result{.format = *format, .srgb = (*source)->SRGB, .width = top.SizeX, .height = top.SizeY, .oodle = oodle, .first = first};
     if (result.width <= 0 || result.height <= 0)
         return Core::fail("texture.mip", std::format("The mip of '{}' is {}x{}.", gamePath, result.width, result.height));
     const int count = static_cast<int>(data->Mips.Num());
@@ -124,9 +137,12 @@ std::expected<TextureMips, Core::Error> findTextureMips(const Assets::Provider& 
         if (!hasMipSize(result.format, mip.SizeX, width) || !hasMipSize(result.format, mip.SizeY, height))
             return Core::fail("texture.mip", std::format("Mip {} of '{}' is {}x{}, not {}x{}.", level, gamePath, mip.SizeX, mip.SizeY, width, height));
         const size_t expected = storedSize(result.format, static_cast<size_t>(width), static_cast<size_t>(height));
-        if (mip.BulkData.GetPayloadSize() != expected)
-            return Core::fail("texture.mip", std::format("Mip {} of '{}' has {} bytes, not {}.", level, gamePath, mip.BulkData.GetPayloadSize(), expected));
-        result.levels.push_back(&mip.BulkData);
+        if (oodle != nullptr && !oodle->Mips.IsValidIndex(index))
+            return Core::fail("texture.mip", std::format("The Oodle texture storage of '{}' has no mip {}.", gamePath, index));
+        const ue::FByteBulkData& bulk = oodle != nullptr ? oodle->Mips[index].BulkData : mip.BulkData;
+        if (oodle == nullptr && bulk.GetPayloadSize() != expected)
+            return Core::fail("texture.mip", std::format("Mip {} of '{}' has {} bytes, not {}.", level, gamePath, bulk.GetPayloadSize(), expected));
+        result.levels.push_back(&bulk);
         result.size += expected;
     }
     return result;
@@ -134,12 +150,20 @@ std::expected<TextureMips, Core::Error> findTextureMips(const Assets::Provider& 
 
 std::expected<void, Core::Error> readTextureMips(const TextureMips& mips, std::span<std::byte> output, const std::string_view gamePath,
                                                  const std::stop_token stop) {
-    for (const ue5parse::runtime::FByteBulkData* level : mips.levels) {
+    for (int level = 0; level < static_cast<int>(mips.levels.size()); ++level) {
         if (stop.stop_requested())
             return Core::cancelled();
-        const size_t size = level->GetPayloadSize();
-        if (const auto read = level->ReadInto(output.first(size)); !read)
+        const size_t size = levelSize(mips, level);
+        if (mips.oodle != nullptr) {
+            const ue5parse::Result<std::vector<std::byte>> decoded = mips.oodle->GetMipData(mips.first + level);
+            if (!decoded)
+                return fail("texture.mip", gamePath, decoded.error());
+            if (decoded->size() != size)
+                return Core::fail("texture.mip", std::format("Mip {} of '{}' decodes to {} bytes, not {}.", level, gamePath, decoded->size(), size));
+            std::memcpy(output.data(), decoded->data(), size);
+        } else if (const auto read = mips.levels[static_cast<size_t>(level)]->ReadInto(output.first(size)); !read) {
             return fail("texture.mip", gamePath, read.error());
+        }
         output = output.subspan(size);
     }
     return {};

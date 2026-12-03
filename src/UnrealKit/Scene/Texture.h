@@ -10,6 +10,10 @@
 #include "Engine/Source/Runtime/CoreUObject/Serialization/BulkData.h"
 #include "UnrealKit/Assets/Provider.h"
 
+namespace ue5parse::runtime {
+class UOodleTextureStorageProviderFactory;
+}
+
 namespace UnrealKit::Scene {
 
 enum class PixelFormat { B8G8R8A8, BC1, BC3, BC7, BC4, BC5, BC6H, G8, FloatRGBA, R8G8B8A8 };
@@ -54,6 +58,9 @@ struct TextureMips {
     int height = 0;
     std::vector<const ue5parse::runtime::FByteBulkData*> levels;
     std::size_t size = 0;
+    //! Wuthering Waves keeps the mips in an Oodle texture storage provider, possibly as BC7Prep blocks that differ in size from plain ones.
+    const ue5parse::runtime::UOodleTextureStorageProviderFactory* oodle = nullptr;
+    int first = 0;
 };
 
 std::expected<TextureMips, Core::Error> findTextureMips(const Assets::Provider& provider, std::string_view gamePath, std::stop_token stop);
