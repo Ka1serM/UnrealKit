@@ -254,8 +254,8 @@ def drive(socket, expression):
             continue
         variable = driver.variables.new()
         variable.name = name
-        variable.targets[0].id_type = "SCENE"
-        variable.targets[0].id = bpy.context.scene
+        variable.type = "CONTEXT_PROP"
+        variable.targets[0].context_property = "ACTIVE_SCENE"
         variable.targets[0].data_path = path
 
 
