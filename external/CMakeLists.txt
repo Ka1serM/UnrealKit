@@ -1,5 +1,5 @@
-# The dependencies, built from source as static libraries without warnings. CppUE5Parse takes zstd and mbedcrypto from
-# here, and TBB::tbb from the app when the app made it first.
+# The dependencies, built from source as static libraries without warnings. CppUE5Parse takes zstd from here, and
+# mbedcrypto and TBB::tbb from the app when the app made them first.
 
 # A third-party project or target compiles without warnings: they are not ours to fix.
 set(no_warnings -w)
@@ -21,12 +21,15 @@ include(ExternalProject)
 # cpp-httplib is the desktop's HTTPS client and the WebSocket client of the scene stream, with Mbed TLS for its TLS. The
 # browser has no sockets: the page makes the requests and the WebSocket.
 if(NOT PLATFORM_WEB)
-    foreach(mbedtls_option PROGRAMS TESTING)
-        set(ENABLE_${mbedtls_option} OFF CACHE BOOL "" FORCE)
-    endforeach()
-    set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
-    set(LINK_WITH_PTHREAD ON CACHE BOOL "" FORCE)
-    add_external_subdirectory(mbedtls)
+    if(NOT TARGET mbedcrypto)
+        foreach(mbedtls_option PROGRAMS TESTING)
+            set(ENABLE_${mbedtls_option} OFF CACHE BOOL "" FORCE)
+        endforeach()
+        set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+        add_external_subdirectory(mbedtls)
+    endif()
+    find_package(Threads REQUIRED)
+    target_link_libraries(mbedcrypto PUBLIC Threads::Threads)
     # The TBB threads make HTTPS requests at the same time, and PSA crypto keeps global state. The mutexes guard it.
     # llvm-mingw has winpthreads, so pthread is the threading layer on Windows too. The macros change the layout of the
     # Mbed TLS structures, so every target that includes the headers takes them (PUBLIC).
