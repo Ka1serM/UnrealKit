@@ -203,9 +203,9 @@ std::expected<MaterialTranslation, Core::Error> ShaderMaterials::translate(const
     textures.reserve(exported->textureSlots.size());
     for (const ue5parse::conversion::MaterialTextureSlot& slot : exported->textureSlots) {
         const std::string_view path = slot.texture != nullptr ? keep(pathOf(slot.texture)) : std::string_view();
-        if (!path.empty() && Materials::programSamples(slot.type) && sampled.insert(path).second)
+        textures.push_back({slot.parameterName, path, slot.type, slot.index, slot.addressX, slot.addressY, slot.nearest, slot.size, slot.uniform});
+        if (!path.empty() && Materials::programSamples(textures.back()) && sampled.insert(path).second)
             translation.textures.emplace_back(path);
-        textures.push_back({slot.parameterName, path, slot.type, slot.index, slot.addressX, slot.addressY, slot.nearest, slot.size});
     }
 
     std::vector<Materials::TextureExtent> textureSizes;

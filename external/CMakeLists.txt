@@ -60,9 +60,12 @@ add_external_subdirectory(UsmapGen)
 
 # nlohmann/json reads and writes the apps' settings.json. Headers only. The code that includes it compiles without
 # exceptions, so it parses without them and checks each value before it reads it.
-set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
-add_external_subdirectory(json)
-target_compile_definitions(nlohmann_json INTERFACE JSON_NOEXCEPTION)
+# A parent project that already has nlohmann/json, as RmlKit does, shares it with UnrealKit.
+if(NOT TARGET nlohmann_json)
+    set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+    add_external_subdirectory(json)
+    target_compile_definitions(nlohmann_json INTERFACE JSON_NOEXCEPTION)
+endif()
 
 # bcdec decodes the BC blocks of the game textures. Headers only.
 add_library(bcdec INTERFACE)
@@ -100,4 +103,6 @@ add_external_subdirectory(flatbuffers)
 if(TARGET flatc)
     target_compile_options(flatc PRIVATE -O0)
     set_target_properties(flatc PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+    #! -lunwind can resolve to the libunwind.so of the nongnu libunwind, which lacks _Unwind_Resume; the static unwinder is LLVM's.
+    target_link_options(flatc PRIVATE "$<$<PLATFORM_ID:Linux>:-static-libgcc>")
 endif()
