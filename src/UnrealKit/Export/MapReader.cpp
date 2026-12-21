@@ -4,6 +4,7 @@
 #include <cmath>
 #include <deque>
 #include <format>
+#include <mutex>
 #include <numbers>
 #include <optional>
 #include <unordered_map>
@@ -264,6 +265,9 @@ bool shownAtStart(const ue::ULevelStreaming& streaming) {
 
 //! UEngine::LoadMap initializes every actor of the game world and then calls UWorld::BeginPlay, which runs the level blueprint.
 void play(ue::UWorld& world) {
+    //! Two readers of one map share its loaded objects, which playing changes, so one plays the world and the other waits.
+    static std::mutex playing;
+    const std::scoped_lock lock(playing);
     if (world.HasBegunPlay())
         return;
     ue::FBlueprintCoreDelegates::SetScriptExceptionHandler([](const ue::UObject* object, const ue::FFrame&, const ue::FBlueprintExceptionInfo& info) {
@@ -387,9 +391,8 @@ struct MapReader::State {
         return {};
     }
 
-    bool addComponent(USceneComponent& component, const int parent,
-                      const std::unordered_map<const USceneComponent*, std::vector<USceneComponent*>>& children, std::vector<Node>& nodes,
-                      const std::stop_token stop) {
+    bool addComponent(USceneComponent& component, const int parent, const std::unordered_map<const USceneComponent*, std::vector<USceneComponent*>>& children,
+                      std::vector<Node>& nodes, const std::stop_token stop) {
         if (stop.stop_requested())
             return false;
         const std::size_t index = nodes.size();
