@@ -414,7 +414,10 @@ SurfaceAttributes debugViewAttributes(MaterialEvaluator& evaluator, const Compil
     const std::optional<std::array<ExprId, 3>> refraction =
         blendMode == BlendMode::Translucent ? sceneColorShare(evaluator, basePass, lights, separation, surface.emission) : std::nullopt;
     applyLightResponse(evaluator, basePass, lights, separation, surface);
-    if (blendMode < BlendMode::Translucent || blendMode == BlendMode::Additive)
+    if (blendMode < BlendMode::Translucent)
+        return surface;
+    //! An additive base pass of VALORANT writes either the color times the opacity and alpha 0, or the color and the opacity in alpha.
+    if (blendMode == BlendMode::Additive && graph.isConstant(color[3], 0.0f))
         return surface;
     surface.opacity = graph.clamp(separation.withoutLight(color[3]), graph.constant(0.0f), graph.constant(1.0f));
     surface.refraction = refraction;
