@@ -424,6 +424,46 @@ SurfaceAttributes debugViewAttributes(MaterialEvaluator& evaluator, const Compil
     return surface;
 }
 
+std::size_t renderTargets(const ShaderReflection& reflection) {
+    return std::ranges::count(reflection.getOutputs(), std::string_view("SV_Target"), &ShaderReflection::SignatureElement::semantic);
+}
+
+//! A forward base pass, such as the mobile one of VALORANT, lights the diffuse color itself, so the diffuse override without the light is the base color.
+std::optional<SurfaceAttributes> forwardAttributes(MaterialEvaluator& evaluator, const CompiledShader& basePass, const CompiledShader& vertexShader,
+                                                   const BlendMode blendMode) {
+    if (!basePass.reflection.hasMember(diffuseOverride) || renderTargets(basePass.reflection) != 1)
+        return std::nullopt;
+    ExpressionGraph& graph = evaluator.getGraph();
+    LightInputs lights = lightInputs(vertexShader.reflection);
+    evaluator.evaluate(vertexShader, viewDefaults(), lights.symbols, VertexProjection::Camera);
+    addLightInputs(basePass.reflection, lights);
+    LightSeparation separation(graph, lights.names);
+    const ShaderOutputs outputs = evaluator.evaluate(basePass, withoutLighting(), lights.symbols);
+    if (outputs.targets.empty()) {
+        graph.fail("The base pass writes no render target.");
+        return SurfaceAttributes{};
+    }
+    SurfaceAttributes surface;
+    for (uint32_t c = 0; c < 3; ++c) {
+        surface.emission[c] = separation.darkened(outputs.targets[0][c]);
+        surface.normal[c] = graph.geometry(GeometryAttribute::Normal, c);
+    }
+    surface.metallic = graph.constant(0.0f);
+    surface.specular = graph.constant(0.5f);
+    surface.roughness = graph.constant(1.0f);
+    if (blendMode == BlendMode::Masked)
+        surface.opacity = maskedOpacity(graph, separation, outputs);
+    const std::array<std::string, 3> scale = overrideWords(diffuseOverride, {3, 3, 3});
+    const std::optional<std::array<ExprId, 3>> diffuse = overrideCoefficients(evaluator, basePass, withoutLighting(), lights.symbols, scale);
+    if (!diffuse)
+        return surface;
+    for (uint32_t c = 0; c < 3; ++c) {
+        bool lit = false;
+        surface.baseColor[c] = separation.occlusion((*diffuse)[c], lit);
+    }
+    return surface;
+}
+
 }
 
 std::optional<SurfaceAttributes> debugViewSurface(MaterialEvaluator& evaluator, const std::vector<CompiledShader>& shaders, const BlendMode blendMode) {
@@ -431,11 +471,14 @@ std::optional<SurfaceAttributes> debugViewSurface(MaterialEvaluator& evaluator, 
         return std::nullopt;
     //! ShaderMaterials puts the debug view pixel shader after the base pass pixel shader.
     const auto debugView = std::ranges::find(shaders.begin() + 1, shaders.end(), ShaderStage::Pixel, &CompiledShader::stage);
-    if (debugView == shaders.end())
-        return std::nullopt;
     const auto vertexShader = std::ranges::find(shaders, ShaderStage::Vertex, &CompiledShader::stage);
     if (vertexShader == shaders.end())
         return std::nullopt;
+    if (debugView == shaders.end()) {
+        if (blendMode >= BlendMode::Translucent)
+            return std::nullopt;
+        return forwardAttributes(evaluator, shaders.front(), *vertexShader, blendMode);
+    }
     return debugViewAttributes(evaluator, shaders.front(), *vertexShader, *debugView, blendMode);
 }
 
