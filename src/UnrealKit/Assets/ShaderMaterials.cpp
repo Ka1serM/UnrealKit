@@ -138,9 +138,16 @@ std::expected<MaterialTranslation, Core::Error> ShaderMaterials::translate(const
     const ue5parse::conversion::MaterialShaderInfo& selected = *std::ranges::min(candidates, {}, &Candidate::order).info;
     const ue::FMaterialShaderMap& map = *selected.shaderMap;
     const ue::FHashedName debugViewType(debugViewShader);
-    const auto debugView = std::ranges::find_if(compiled, [&](const ue5parse::conversion::MaterialShaderInfo& info) {
-        return info.meshShaderMap == selected.meshShaderMap && map.PointerTable.GetShaderType(*info.shader) == debugViewType;
+    const auto inSelectedMap = [&](const ue5parse::conversion::MaterialShaderInfo& info) { return info.meshShaderMap == selected.meshShaderMap; };
+    auto debugView = std::ranges::find_if(compiled, [&](const ue5parse::conversion::MaterialShaderInfo& info) {
+        return inSelectedMap(info) && map.PointerTable.GetShaderType(*info.shader) == debugViewType;
     });
+    //! A game may name the debug view after itself, as Valorant's FAresMaterialDebugViewModePS for FDebugViewModePS.
+    const std::string_view debugViewSuffix = std::string_view(debugViewShader).substr(debugViewShader.starts_with('F') ? 1 : 0);
+    if (debugView == compiled.end() && !debugViewSuffix.empty())
+        debugView = std::ranges::find_if(compiled, [&](const ue5parse::conversion::MaterialShaderInfo& info) {
+            return inSelectedMap(info) && info.shader->GetFrequency() == ue::SF_Pixel && info.typeName.ends_with(debugViewSuffix);
+        });
     std::string vertexName = selected.typeName;
     if (const std::size_t at = vertexName.find("PSF"); at != std::string::npos)
         vertexName.replace(at, 3, "VSF");

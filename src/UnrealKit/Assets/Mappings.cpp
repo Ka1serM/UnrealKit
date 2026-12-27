@@ -1,5 +1,7 @@
 #include "UnrealKit/Assets/Mappings.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <format>
@@ -8,7 +10,10 @@
 #include <zstd.h>
 
 #include "UsmapGen/UsmapGen.h"
+#include "UnrealKit/Assets/Reading.h"
+#include "UnrealKit/Config/ConfigFile.h"
 #include "UnrealKit/Core/File.h"
+#include "UnrealKit/Platform/FileSource.h"
 
 namespace UnrealKit::Assets {
 
@@ -86,6 +91,68 @@ std::expected<std::vector<std::byte>, Core::Error> generate(const UsmapGen::Sour
     return compressUsmap(*mappings);
 }
 
+bool equalsIgnoringCase(const std::string_view left, const std::string_view right) {
+    return std::ranges::equal(left, right, [](const char a, const char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+}
+
+//! The largest file of the Binaries folders whose name holds -Shipping, as each platform builds one, with or without an extension.
+std::optional<std::filesystem::path> findShipping(const std::filesystem::path& binaries) {
+    std::error_code error;
+    std::optional<std::filesystem::path> found;
+    std::uintmax_t foundSize = 0;
+    for (const std::filesystem::directory_entry& platform : std::filesystem::directory_iterator(binaries, error)) {
+        if (!platform.is_directory(error))
+            continue;
+        for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(platform.path(), error)) {
+            const std::string name = entry.path().filename().string();
+            if (!entry.is_regular_file(error) || name.find("-Shipping") == std::string::npos)
+                continue;
+            const std::string extension = entry.path().extension().string();
+            if (!extension.empty() && extension != ".exe" && extension != ".elf")
+                continue;
+            if (const std::uintmax_t size = entry.file_size(error); !error && size > foundSize) {
+                found = entry.path();
+                foundSize = size;
+            }
+        }
+    }
+    return found;
+}
+
+}
+
+std::optional<std::filesystem::path> findGameExecutable(const std::filesystem::path& archiveDirectory) {
+    std::error_code error;
+    std::filesystem::path folder = std::filesystem::weakly_canonical(archiveDirectory, error);
+    if (error)
+        folder = archiveDirectory;
+    for (; folder.has_relative_path(); folder = folder.parent_path())
+        if (equalsIgnoringCase(folder.filename().string(), "Content"))
+            return findShipping(folder.parent_path() / "Binaries");
+    return std::nullopt;
+}
+
+std::expected<std::filesystem::path, Core::Error> executableMappings(const std::filesystem::path& executable, const std::stop_token stop) {
+    const std::expected<std::filesystem::path, Core::Error> cache = Config::ConfigFile::cacheDirectory();
+    if (!cache)
+        return std::unexpected(cache.error());
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(executable, error);
+    const auto written = std::filesystem::last_write_time(executable, error);
+    if (error)
+        return Core::fail("mappings.executable", std::format("{}: {}", executable.string(), error.message()));
+    const std::string name = executable.stem().string();
+    const std::filesystem::path folder = *cache / "mappings" / name;
+    std::filesystem::create_directories(folder, error);
+    if (error)
+        return Core::fail("mappings.cache", std::format("{}: {}", folder.string(), error.message()));
+    const std::filesystem::path file = folder / std::format("{}_{}_{}.usmap", name, size, written.time_since_epoch().count());
+    return cachedMappings(file, [&]() -> std::expected<std::vector<std::byte>, Core::Error> {
+        const ue5parse::Result<std::unique_ptr<ue5parse::FileSource>> source = Platform::openFileSource(executable);
+        if (!source)
+            return Reading::fail("mappings.executable", executable.string(), source.error());
+        return generateMappings(**source, stop);
+    });
 }
 
 std::expected<std::vector<std::byte>, Core::Error> generateMappings(const ue5parse::FileSource& executable, const std::stop_token stop) {
